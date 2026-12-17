@@ -55,7 +55,9 @@ pub fn fake_pc() -> FakePc {
         .prefix(TEST_PREFIX)
         .tempdir()
         .unwrap();
-    let root = dir.path().to_path_buf();
+    // Use the full path: the temp folder can be an 8.3 short name (C:\Users\RUNNER~1\...),
+    // but the Recycle Bin records the full one, so tests comparing them would fail.
+    let root = long_path(dir.path());
     let c = root.join("C");
     let d = root.join("D");
     let profile = c.join(r"Users\tester");
@@ -291,4 +293,11 @@ pub fn purge_recycled(root: &Path) {
         }
         let _ = fs::remove_file(&info);
     }
+}
+
+/// The full form of an existing path, without the `\\?\` prefix `canonicalize` adds.
+fn long_path(p: &Path) -> PathBuf {
+    let full = std::fs::canonicalize(p).unwrap();
+    let s = full.to_string_lossy();
+    PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
 }
