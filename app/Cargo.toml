@@ -5,6 +5,7 @@ edition = "2021"
 description = "PC Clean: desktop window for gie-clean"
 authors = ["glg-nanikore"]
 license = "MIT"
+repository = "https://github.com/gilangprastya11/gie-clean"
 
 [[bin]]
 name = "PCClean"

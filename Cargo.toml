@@ -4,6 +4,7 @@ version = "0.3.0"
 edition = "2021"
 description = "Finds what is really using space on a Windows PC, explains it, and cleans it with your approval."
 license = "MIT"
+repository = "https://github.com/gilangprastya11/gie-clean"
 
 # The command-line program. The project and library keep the name gie-clean.
 [[bin]]
