@@ -1,0 +1,35 @@
+<!-- PC Clean app icon. Trash and broom shapes from Lucide (ISC licence), arranged and coloured for PC Clean. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="8" x2="0" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#127C96"/>
+      <stop offset="1" stop-color="#0B5A6E"/>
+    </linearGradient>
+    <!-- The same gradient in the broom's own (moved and scaled) coordinates, for its cut-out outline. -->
+    <linearGradient id="tile-broom" x1="0" y1="-16.8" x2="0" y2="31.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#127C96"/>
+      <stop offset="1" stop-color="#0B5A6E"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#tile)"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="55.5" fill="none" stroke="#FFFFFF" stroke-opacity=".10"/>
+  <g transform="translate(28 58) scale(5.6)" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 11v6"/><path d="M14 11v6"/>
+    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+    <path d="M3 6h18"/>
+    <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+  </g>
+  <g transform="translate(116 92) scale(5)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="url(#tile-broom)" stroke-width="5">
+      <path d="M13.5 10.5 22 2"/>
+      <path d="M14.734 13.841a2 2 0 0 0-.314-2.42L12.58 9.58a2 2 0 0 0-2.421-.314l-7.657 4.461A1 1 0 0 0 2.3 15.3l6.403 6.403a1 1 0 0 0 1.571-.204z"/>
+    </g>
+    <path d="M14.734 13.841a2 2 0 0 0-.314-2.42L12.58 9.58a2 2 0 0 0-2.421-.314l-7.657 4.461A1 1 0 0 0 2.3 15.3l6.403 6.403a1 1 0 0 0 1.571-.204z" fill="url(#tile-broom)"/>
+    <g stroke="#FCD38A" stroke-width="2">
+      <path d="M13.5 10.5 22 2"/>
+      <path d="M14.734 13.841a2 2 0 0 0-.314-2.42L12.58 9.58a2 2 0 0 0-2.421-.314l-7.657 4.461A1 1 0 0 0 2.3 15.3l6.403 6.403a1 1 0 0 0 1.571-.204z"/>
+      <path d="m5 18 2-2"/>
+      <path d="m7.699 10.7 5.602 5.601"/>
+    </g>
+  </g>
+</svg>

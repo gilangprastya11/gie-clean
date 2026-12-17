@@ -1,0 +1,28 @@
+[package]
+name = "gie-clean"
+version = "0.3.0"
+edition = "2021"
+description = "Finds what is really using space on a Windows PC, explains it, and cleans it with your approval."
+license = "MIT"
+
+# The command-line program. The project and library keep the name gie-clean.
+[[bin]]
+name = "pc-clean"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+winreg = "0.55"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# The desktop window lives in app/ and shares this build folder.
+[workspace]
+members = ["app"]

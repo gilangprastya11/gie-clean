@@ -1,0 +1,25 @@
+[package]
+name = "gie-clean-app"
+version = "0.3.0"
+edition = "2021"
+description = "PC Clean: desktop window for gie-clean"
+authors = ["glg-nanikore"]
+license = "MIT"
+
+[[bin]]
+name = "PCClean"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+gie-clean = { path = ".." }
+tauri = { version = "2.13", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# Serve the window's files from inside the exe (no dev server).
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
