@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0
+
+- New look: bright tiles, sticker drawings and a raccoon that shows what PC Clean is doing.
+  Ticked items fly into your bag. Respects the Windows setting that turns animations off.
+- New logo.
+- The totals at the top no longer count items you already cleaned.
+- Clearer messages when checking for updates.
+
+## 0.3.1
+
+- **Check for updates** button: downloads and installs new versions. PC Clean goes
+  online only when you press it, and refuses updates not signed by its maker.
+- Temp and crash dump folders count as cleaned when only files that programs are using remain,
+  instead of "Partly cleaned".
+- Shows which programs are using the skipped files, so you know what to close.
+- Full scans are faster: each folder is measured once instead of twice, several at a time.
+- The size shown before confirming leaves out files that are in use.
+- Fixed: a DLL loaded by a running program was not seen as in use, so it showed up as
+  "other problem", and a permanent delete could leave its folder half deleted.
+
 ## 0.3.0
 
 - Desktop window, **PC Clean** (Tauri 2): quick and full scans, ticking, a confirm dialog that

@@ -10,7 +10,8 @@ const S = {
   report: null,          // last ScanReport
   selected: new Set(),   // picked item numbers
   results: new Map(),    // number -> {status, text} after cleaning
-  busy: false,
+  busy: '',             // what is running: 'scan', 'check', 'clean', 'update' or ''
+  happy: false,         // just cleaned something
   view: 'results',
   plan: null,
 };
@@ -85,21 +86,197 @@ function scanIsOld() {
 function showBanner(kind, html) {
   const b = $('banner');
   b.className = `banner ${kind}`;
-  b.innerHTML = `${icon(kind === 'error' ? 'i-x' : 'i-alert')}<div>${html}</div>
+  b.innerHTML = `${icon({ error: 'i-x', ok: 'i-check' }[kind] || 'i-alert')}<div>${html}</div>
     <button type="button" class="icon-btn banner-close" aria-label="Close message">${icon('i-x')}</button>`;
   b.hidden = false;
   b.querySelector('.banner-close').onclick = () => { b.hidden = true; };
 }
 function hideBanner() { $('banner').hidden = true; }
 
-function setBusy(on, titleText) {
-  S.busy = on;
-  $('progress').hidden = !on;
-  if (on) { $('progress-title').textContent = titleText; $('progress-detail').textContent = ''; }
-  for (const id of ['btn-quick', 'btn-full']) $(id).disabled = on;
+function setBusy(kind, titleText) {
+  S.busy = kind;
+  if (kind) {
+    S.busyTitle = titleText;
+    $('progress-title').textContent = titleText;
+    $('progress-detail').textContent = '';
+  }
+  for (const id of ['btn-quick', 'btn-full', 'btn-update']) $(id).disabled = !!kind;
+  placeProgress();
+  updateHero();
   updateBar();
   for (const el of document.querySelectorAll('#view-results input[type="checkbox"]')) {
-    el.disabled = on || el.dataset.locked === '1';
+    el.disabled = !!kind || el.dataset.locked === '1';
+  }
+}
+
+// The hero shows progress when it is on screen; otherwise a floating pill does.
+function heroShowsProgress() {
+  return S.busy !== 'update' && S.view === 'results' && $('content').scrollTop < 120;
+}
+function placeProgress() { $('progress').hidden = !S.busy || heroShowsProgress(); }
+
+// ---------- hero scene ----------
+
+const remaining = () => (S.report ? S.report.findings.filter((f) => f.risk !== 'info_only' && !S.results.has(f.number)) : []);
+const total = (xs) => xs.reduce((a, f) => a + f.bytes, 0);
+const count = (n) => `${n} ${n === 1 ? 'item' : 'items'}`;
+
+function heroHtml() {
+  return `<section class="hero" id="hero">
+    ${SKYLINE}<div class="belt" aria-hidden="true"></div><div class="on-belt" id="on-belt" aria-hidden="true"></div>
+    <div class="hero-text"><h2 class="hero-title" id="hero-title"></h2><p class="hero-sub" id="hero-sub"></p>
+      <div class="hero-actions" id="hero-actions" hidden>
+        <button type="button" class="btn btn-primary" data-scan="full">${icon('i-refresh')}Full scan</button>
+        <button type="button" class="btn btn-secondary" data-scan="quick">${icon('i-zap')}Quick scan</button></div></div>
+    <div id="hero-raccoon"></div>
+  </section>`;
+}
+
+// Shows what is going on: the raccoon's mood, the words, and what lies on the belt.
+function updateHero() {
+  const hero = $('hero');
+  if (!hero) return;
+  const left = remaining();
+  const working = S.busy && S.busy !== 'update';
+  const mood = S.busy === 'clean' ? 'toss' : working ? 'scan' : S.happy ? 'happy' : S.report && !left.length ? 'sleep' : 'idle';
+  if (hero.dataset.mood !== mood) {
+    hero.dataset.mood = mood;
+    $('hero-raccoon').innerHTML = raccoon(mood);
+  }
+  hero.classList.toggle('busy', !!working);
+
+  const bytes = total(left);
+  let head, sub;
+  if (working) {
+    head = S.busyTitle;
+    sub = 'Starting';
+  } else if (!S.report) {
+    head = 'See what is really using your space';
+    sub = 'Finds old installers, leftovers from removed apps and games, and temp files. Scanning only reads, it never deletes.';
+  } else if (left.length) {
+    head = `${size(bytes)} to clean`;
+    sub = `${count(left.length)} found. Nothing goes until you confirm.`;
+  } else if (S.results.size) {
+    head = 'All clean';
+    sub = 'Everything from this scan is dealt with.';
+  } else {
+    head = 'Nothing to clean';
+    sub = 'No forgotten installers, leftovers or temp files worth removing.';
+  }
+  $('hero-title').textContent = head;
+  $('hero-title').classList.toggle('long', head.length > 20);
+  $('hero-sub').textContent = sub;
+  $('hero-sub').classList.remove('path');
+  $('hero-actions').hidden = !!S.report || !!working;
+
+  // At rest the belt holds one sticker for each kind of thing found.
+  const kinds = [...new Set(left.map((f) => f.category))].slice(0, 5);
+  $('on-belt').innerHTML = working || !S.report ? '' : kinds.map((k) => sticker(k)).join('');
+  runBelt(working ? kinds : null);
+}
+
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let beltTimer = 0;
+// While working, stickers ride the belt and hop into the bin.
+function runBelt(kinds) {
+  clearInterval(beltTimer);
+  beltTimer = 0;
+  for (const r of document.querySelectorAll('.rider')) r.remove();
+  if (!kinds || calm()) return;
+  const deck = kinds.length ? kinds : ['used_installer', 'temp_files', 'steam_leftover', 'app_leftover', 'nvidia_installer', 'crash_dumps'];
+  let n = 0;
+  const send = () => {
+    const hero = $('hero');
+    if (!hero || document.hidden) return;
+    const el = document.createElement('div');
+    el.className = 'rider';
+    el.innerHTML = sticker(deck[n++ % deck.length]);
+    hero.insertBefore(el, $('hero-raccoon'));
+    const end = hero.clientWidth - 200;
+    const at = (x, y, r, s) => `translate(${x}px, ${y}px) rotate(${r}deg) scale(${s})`;
+    el.animate([
+      { transform: at(-60, 0, 0, 1), offset: 0 },
+      { transform: at(end - 40, 0, 0, 1), offset: 0.72, easing: 'cubic-bezier(.2,.7,.5,1)' },
+      { transform: at(end + 15, -105, 40, 1), offset: 0.87, easing: 'cubic-bezier(.5,0,.9,.6)' },
+      { transform: at(end + 58, -34, 100, 0.35), offset: 1 },
+    ], { duration: 2400 }).finished.then(() => el.remove(), () => {});
+  };
+  send();
+  beltTimer = setInterval(send, 620);
+}
+
+// Counts a size up or down to its new value.
+function countTo(el, to) {
+  const from = Number(el.dataset.bytes || 0);
+  el.dataset.bytes = to;
+  if (calm() || from === to) { el.textContent = size(to); return; }
+  const t0 = performance.now();
+  const step = (t) => {
+    if (Number(el.dataset.bytes) !== to) return;
+    const k = Math.min(1, (t - t0) / 700);
+    el.textContent = size(Math.round(from + (to - from) * (1 - (1 - k) ** 3)));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function bumpBag(delay) {
+  $('bag').animate([{ transform: 'scale(1)' }, { transform: 'scale(1.28, .8)' }, { transform: 'scale(.88, 1.18)' }, { transform: 'scale(1)' }],
+    { duration: 420, delay, easing: 'ease-out' });
+}
+
+// A ticked item's sticker flies along a dashed trail into the bag, or back out when unticked.
+function fly(num, into, delay = 0) {
+  const from = document.querySelector(`#it-${num}`)?.closest('.item')?.querySelector('.sticker');
+  if (!from || calm() || $('actionbar').hidden) return;
+  const area = $('content').getBoundingClientRect();
+  const a = from.getBoundingClientRect(), b = $('bag').getBoundingClientRect();
+  if (a.bottom < area.top || a.top > area.bottom) return; // scrolled out of sight
+  const p = [a.x + a.width / 2, a.y + a.height / 2], q = [b.x + b.width / 2, b.y + b.height / 2];
+  const bend = Math.min(280, 130 + Math.abs(q[1] - p[1]) / 2);
+  const [s, e] = into ? [p, q] : [q, p];
+  const d = `M${s[0]} ${s[1]}C${s[0] + bend} ${s[1] - 50} ${e[0] + bend} ${e[1] - 50} ${e[0]} ${e[1]}`;
+  const time = { duration: 620, delay, easing: 'cubic-bezier(.45,.05,.5,1)', fill: 'both' };
+
+  const sky = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  sky.setAttribute('class', 'sky');
+  sky.innerHTML = `<defs><mask id="fly-${num}" maskUnits="userSpaceOnUse" x="0" y="0" width="${innerWidth}" height="${innerHeight}">
+    <path d="${d}" fill="none" stroke="#fff" stroke-width="8" pathLength="1" stroke-dasharray="1 1"/></mask></defs>
+    <path class="trail" d="${d}" mask="url(#fly-${num})"/>`;
+  const el = document.createElement('div');
+  el.className = 'flyer';
+  el.innerHTML = from.outerHTML;
+  el.style.offsetPath = `path("${d}")`;
+  el.style.offsetRotate = '0deg';
+  document.body.append(sky, el);
+  sky.querySelector('mask path').animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], time);
+  sky.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, delay: delay + 600, fill: 'forwards' })
+    .finished.then(() => { sky.remove(); el.remove(); }, () => {});
+  el.animate([
+    { offsetDistance: '0%', transform: `scale(${into ? 1 : 0.3})`, opacity: 1 },
+    { offsetDistance: '50%', transform: 'scale(1.25) rotate(18deg)', opacity: 1, offset: 0.5 },
+    { offsetDistance: '96%', transform: `scale(${into ? 0.4 : 1})`, opacity: 1, offset: 0.96 },
+    { offsetDistance: '100%', transform: `scale(${into ? 0.3 : 1})`, opacity: 0 },
+  ], time);
+  bumpBag(into ? delay + 560 : delay);
+}
+
+function confetti(box) {
+  if (calm()) return;
+  const colors = ['#FFCB3D', '#F4622E', '#F894BF', '#4AA3F5', '#FFFFFF', '#7B5BE0'];
+  const w = box.clientWidth, h = box.clientHeight;
+  for (let i = 0; i < 44; i++) {
+    const c = document.createElement('i');
+    c.className = 'confetti';
+    c.style.background = colors[i % colors.length];
+    c.style.left = `${Math.random() * w}px`;
+    c.style.top = '-18px';
+    box.append(c);
+    const spin = (Math.random() - 0.5) * 900, drift = (Math.random() - 0.5) * 90;
+    c.animate([{ transform: 'none' }, { transform: `translate(${drift}px, ${h + 40}px) rotate(${spin}deg)` }],
+      { duration: 1100 + Math.random() * 1100, delay: Math.random() * 500, easing: 'cubic-bezier(.3,.2,.7,1)', fill: 'both' })
+      .finished.then(() => c.remove(), () => {});
   }
 }
 
@@ -107,6 +284,7 @@ function setBusy(on, titleText) {
 
 function setView(v) {
   S.view = v;
+  $('nav').style.setProperty('--at', ['results', 'large', 'log'].indexOf(v));
   for (const b of document.querySelectorAll('.nav-item')) {
     if (b.dataset.view === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
@@ -115,6 +293,8 @@ function setView(v) {
   $('view-log').hidden = v !== 'log';
   $('view-title').textContent = { results: 'Scan results', large: 'Biggest folders', log: 'Deletion log' }[v];
   if (v === 'log') renderLog();
+  if (v === 'large') growBars();
+  placeProgress();
   updateBar();
 }
 
@@ -127,21 +307,13 @@ function renderMeta() {
 
 function renderEmpty() {
   $('view-results').innerHTML = `
-    <div class="empty">
-      ${icon('i-search', 'ic big-ic')}
-      <h2>See what is really using your space</h2>
-      <p class="muted">PC Clean looks for forgotten installers, folders left by removed apps and games,
-        old Steam backups, NVIDIA installer files and temp files. Scanning only reads, it never deletes.</p>
-      <div class="row-actions">
-        <button type="button" class="btn btn-primary" data-scan="full">${icon('i-refresh')}Full scan</button>
-        <button type="button" class="btn btn-secondary" data-scan="quick">${icon('i-zap')}Quick scan</button>
-      </div>
-      <div class="points">
-        <div class="point"><strong>You pick</strong><span class="muted">Nothing is deleted until you tick it and confirm.</span></div>
-        <div class="point"><strong>Checked again</strong><span class="muted">Items in use or changed since the scan are left alone.</span></div>
-        <div class="point"><strong>Undo</strong><span class="muted">Items go to the Recycle Bin unless you choose otherwise.</span></div>
-      </div>
+    <div class="bento solo">${heroHtml()}</div>
+    <div class="points">
+      <div class="point">${sticker('hand')}<h2>You pick</h2><p>Nothing is deleted until you tick it and confirm.</p></div>
+      <div class="point">${sticker('search')}<h2>Checked again</h2><p>Items in use or changed since the scan are left alone.</p></div>
+      <div class="point">${sticker('undo')}<h2>Undo</h2><p>Items go to the Recycle Bin unless you choose otherwise.</p></div>
     </div>`;
+  updateHero();
 }
 
 function itemRow(f) {
@@ -157,6 +329,7 @@ function itemRow(f) {
     <label class="item ${done ? 'is-done' : ''}" for="${id}">
       <input type="checkbox" id="${id}" data-num="${f.number}" ${checked ? 'checked' : ''}
         ${done ? 'disabled data-locked="1"' : ''} aria-describedby="${id}-why">
+      ${sticker(f.category)}
       <div class="item-main">
         <div class="item-title">${esc(title(f))} ${badge}</div>
         <div class="item-path mono">${esc(f.path)}</div>
@@ -173,9 +346,9 @@ function itemRow(f) {
 function panel(kind, heading, sub, items, tools) {
   if (!items.length) return '';
   return `
-    <div class="panel">
+    <div class="panel ${kind}">
       <div class="panel-head">
-        <div><h2><span class="dot ${kind}"></span>${heading}</h2><p class="muted">${sub}</p></div>
+        <div><h2>${heading}</h2><p class="muted">${sub}</p></div>
         <div class="panel-tools">${tools || ''}</div>
       </div>
       ${items.map(itemRow).join('')}
@@ -188,7 +361,7 @@ function renderResults() {
   const safe = r.findings.filter((f) => f.risk === 'safe');
   const review = r.findings.filter((f) => f.risk === 'review');
   const info = r.findings.filter((f) => f.risk === 'info_only');
-  const sum = (xs) => xs.reduce((a, f) => a + f.bytes, 0);
+  const open = (xs) => xs.filter((f) => !S.results.has(f.number));
 
   const tools = (kind) => `
     <button type="button" class="btn btn-ghost" data-all="${kind}">Select all</button>
@@ -196,10 +369,10 @@ function renderResults() {
 
   const infoPanel = info.length ? `
     <div class="panel">
-      <div class="panel-head"><div><h2><span class="dot info"></span>Not worth deleting</h2>
+      <div class="panel-head"><div><h2>Not worth deleting</h2>
         <p class="muted">Shown so you know where the space is. Windows and games rebuild these, and may stutter while they do.</p></div></div>
       ${info.map((f) => `
-        <div class="info-row">
+        <div class="info-row">${sticker(f.category)}
           <div><div>${esc(title(f))}</div><div class="mono muted">${esc(f.path)}</div></div>
           <strong>${size(f.bytes)}</strong>
           <button type="button" class="icon-btn" data-open="${esc(f.path)}" aria-label="Show in Explorer" title="Show in Explorer">${icon('i-folder')}</button>
@@ -212,27 +385,21 @@ function renderResults() {
       <ul class="warnings">${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>
     </div>` : '';
 
-  const nothing = !safe.length && !review.length ? `
-    <div class="empty">${icon('i-check', 'ic big-ic')}<h2>Nothing to clean</h2>
-      <p class="muted">The scan found no forgotten installers, leftovers or temp files worth removing.</p></div>` : '';
+  const tile = (kind, heading, art, xs) => `
+    <div class="tile ${kind}"><h2>${heading}</h2><div class="tile-value" data-size="${total(xs)}">0 B</div>
+      <div>${count(xs.length)}</div>${sticker(art)}</div>`;
 
   $('view-results').innerHTML = `
-    <div class="cards">
-      <div class="card"><div class="card-label"><span class="dot safe"></span>Safe to remove</div>
-        <div class="card-value">${size(sum(safe))}</div>
-        <div class="muted">${safe.length} ${safe.length === 1 ? 'item' : 'items'}, can be downloaded or created again</div></div>
-      <div class="card"><div class="card-label"><span class="dot review"></span>Check first</div>
-        <div class="card-value">${size(sum(review))}</div>
-        <div class="muted">${review.length} ${review.length === 1 ? 'item' : 'items'}, probably unneeded</div></div>
-      <div class="card"><div class="card-label"><span class="dot sel"></span>Selected</div>
-        <div class="card-value" id="card-sel">0 B</div>
-        <div class="muted" id="card-sel-sub">nothing selected</div></div>
+    <div class="bento">${heroHtml()}
+      ${tile('safe', 'Safe to remove', 'check', open(safe))}
+      ${tile('review', 'Check first', 'search', open(review))}
     </div>
-    ${nothing}
     ${panel('safe', 'Safe to remove', 'Ticked for you. Installers, temp files and crash reports that can be downloaded or created again.', safe, tools('safe'))}
     ${panel('review', 'Check first', 'Not ticked. Probably left by apps you removed, but they may hold settings or saves. Look before you tick.', review, tools('review'))}
     ${infoPanel}
     ${warnings}`;
+  updateHero();
+  for (const el of document.querySelectorAll('.tile-value')) countTo(el, Number(el.dataset.size));
   updateBar();
 }
 
@@ -242,21 +409,24 @@ function renderLarge() {
   if (!r) { el.innerHTML = '<div class="empty"><h2>No scan yet</h2><p class="muted">Run a full scan to measure the biggest folders.</p></div>'; return; }
   const xs = r.large_folders || [];
   if (!xs.length) {
-    el.innerHTML = `<div class="empty">${icon('i-drive', 'ic big-ic')}<h2>No big folders listed</h2>
+    el.innerHTML = `<div class="empty">${sticker('drive')}<h2>No big folders listed</h2>
       <p class="muted">Either no folder is over 1 GB, or the last scan was a quick scan, which skips this. Run a full scan to measure them.</p>
-      <div class="row-actions"><button type="button" class="btn btn-primary" data-scan="full">${icon('i-refresh')}Full scan</button></div></div>`;
+      <div><button type="button" class="btn btn-primary" data-scan="full">${icon('i-refresh')}Full scan</button></div></div>`;
     return;
   }
+  const driveOf = (p) => String(p).slice(0, 2).toUpperCase();
+  const drives = [...new Set(xs.map((f) => driveOf(f.path)))].sort();
+  const tint = (p) => `d${drives.indexOf(driveOf(p)) % 4}`;
   const max = Math.max(...xs.map((f) => f.bytes), 1);
   el.innerHTML = `
     <div class="panel">
-      <div class="panel-head"><div><h2>Biggest folders</h2>
-        <p class="muted">For you to judge. These are never offered for deletion; open them in Explorer to look inside.</p></div></div>
+      <div class="panel-head"><div><p class="muted">For you to judge. These are never offered for deletion; open them in Explorer to look inside.</p></div>
+        <div class="keys">${drives.map((d) => `<span><i class="key ${tint(d)}"></i>${esc(d)}</span>`).join('')}</div></div>
       ${xs.map((f) => `
         <div class="bar-row">
           <div><div class="mono">${esc(f.path)}</div>
             ${f.why ? `<div class="muted">${esc(f.why)}</div>` : ''}
-            <div class="bar"><span data-pct="${Math.max(1, Math.round((f.bytes / max) * 100))}"></span></div></div>
+            <div class="bar ${tint(f.path)}"><span data-pct="${Math.max(1, Math.round((f.bytes / max) * 100))}"></span></div></div>
           <strong>${size(f.bytes)}</strong>
           <button type="button" class="icon-btn" data-open="${esc(f.path)}" aria-label="Show in Explorer" title="Show in Explorer">${icon('i-folder')}</button>
         </div>`).join('')}
@@ -265,17 +435,24 @@ function renderLarge() {
   for (const s of el.querySelectorAll('.bar > span')) s.style.width = `${s.dataset.pct}%`;
 }
 
+function growBars() {
+  if (calm()) return;
+  document.querySelectorAll('.bar > span').forEach((s, i) => s.animate(
+    [{ width: '0%' }, { width: `${s.dataset.pct}%` }],
+    { duration: 750, delay: i * 45, easing: 'cubic-bezier(.3,1.3,.5,1)', fill: 'backwards' }));
+}
+
 async function renderLog() {
   const el = $('view-log');
   try {
     const log = await invoke('read_log');
     el.innerHTML = `
       <div class="panel">
-        <div class="panel-head"><div><h2>Deletion log</h2><p class="muted mono">${esc(log.path)}</p></div>
+        <div class="panel-head"><div><p class="muted mono">${esc(log.path)}</p></div>
           <div class="panel-tools"><button type="button" class="btn btn-ghost" id="log-refresh">${icon('i-refresh')}Refresh</button></div></div>
         ${log.text.trim()
           ? `<pre class="log" tabindex="0">${esc(log.text)}</pre>`
-          : '<div class="empty flat"><p class="muted">Nothing has been deleted yet.</p></div>'}
+          : '<div class="empty"><p class="muted">Nothing has been deleted yet.</p></div>'}
       </div>`;
     const pre = el.querySelector('.log');
     if (pre) pre.scrollTop = pre.scrollHeight;
@@ -317,11 +494,6 @@ function updateBar() {
   const btn = $('btn-clean');
   btn.disabled = S.busy || !picked.length || scanIsOld();
   btn.className = `btn ${perm ? 'btn-danger' : 'btn-primary'}`;
-  const cs = $('card-sel');
-  if (cs) {
-    cs.textContent = size(bytes);
-    $('card-sel-sub').textContent = picked.length ? `${picked.length} ${picked.length === 1 ? 'item' : 'items'} ticked` : 'nothing selected';
-  }
 }
 
 function defaultSelection() {
@@ -333,18 +505,21 @@ function defaultSelection() {
 async function doScan(quick) {
   if (S.busy) return;
   hideBanner();
-  setBusy(true, quick ? 'Quick scan (reading only, nothing is changed)' : 'Full scan (reading only, nothing is changed)');
+  S.happy = false;
+  setBusy('scan', quick ? 'Quick scan' : 'Full scan');
+  let ok = false;
   try {
     S.report = await invoke('run_scan', { quick });
+    ok = true;
     S.results = new Map();
     $('permanent').checked = false;
     defaultSelection();
-    renderAll();
   } catch (e) {
     showBanner('error', esc(e));
   } finally {
-    setBusy(false);
+    setBusy('');
   }
+  if (ok) renderAll();
 }
 
 function confirmRows(plan) {
@@ -353,12 +528,13 @@ function confirmRows(plan) {
     const extra = [];
     if (i.keep_folder) extra.push('Only what is inside goes; the folder stays.');
     if (i.changed_inside) extra.push(`${i.changed_inside} things changed after the scan will be left alone.`);
+    if (i.blocked) extra.push(`Will be skipped: ${i.blocked}.`);
     for (const n of i.notes || []) extra.push(n);
-    return `<div class="dlg-row"><div><div>${esc(f ? title(f) : baseName(i.path))}</div>
+    return `<div class="dlg-row">${sticker(f && f.category)}<div><div class="name">${esc(f ? title(f) : baseName(i.path))}</div>
       <div class="mono">${esc(i.path)}</div>${extra.map((x) => `<div class="why">${esc(x)}</div>`).join('')}</div>
       <strong>${size(i.bytes)}</strong></div>`;
   }).join('');
-  const skipped = plan.skipped.map((s) => `<div class="dlg-row"><div><div class="mono">${esc(s.path)}</div>
+  const skipped = plan.skipped.map((s) => `<div class="dlg-row">${sticker('large_folder')}<div><div class="mono">${esc(s.path)}</div>
       <div class="why">${esc(s.reason)}</div></div><span class="badge">Left alone</span></div>`).join('');
   return `
     ${plan.items.length ? `<div class="dlg-group"><h3>Will be cleaned</h3>${rows}
@@ -370,7 +546,7 @@ async function startClean() {
   if (S.busy || !S.selected.size) return;
   hideBanner();
   const perm = $('permanent').checked;
-  setBusy(true, 'Checking the picked items again (nothing is deleted yet)');
+  setBusy('check', 'Checking your picks again');
   let plan;
   try {
     plan = await invoke('prepare_clean', { numbers: [...S.selected].sort((a, b) => a - b) });
@@ -378,7 +554,7 @@ async function startClean() {
     showBanner('error', esc(e));
     return;
   } finally {
-    setBusy(false);
+    setBusy('');
   }
   S.plan = plan;
   const n = plan.items.length;
@@ -411,7 +587,7 @@ async function startClean() {
 async function runClean() {
   const perm = $('confirm-go').dataset.perm === '1';
   $('dlg-confirm').close('go');
-  setBusy(true, perm ? 'Deleting permanently' : 'Moving to the Recycle Bin');
+  setBusy('clean', perm ? 'Deleting permanently' : 'Moving to the Recycle Bin');
   let out;
   try {
     out = await invoke('run_clean', { permanent: perm });
@@ -419,16 +595,13 @@ async function runClean() {
     showBanner('error', esc(e));
     return;
   } finally {
-    setBusy(false);
+    setBusy('');
   }
   showDone(out);
 }
 
 function problemText(r) {
-  const parts = [];
-  if (r.in_use) parts.push(`${r.in_use} in use`);
-  if (r.denied) parts.push(`${r.denied} need administrator access`);
-  if (r.other) parts.push(`${r.other} other problems`);
+  const parts = r.problems ? [r.problems] : [];
   if (r.declined) parts.push('you chose not to delete permanently');
   return parts.join(', ');
 }
@@ -451,11 +624,11 @@ function showDone(out) {
       badge = `<span class="badge bad">${icon('i-x')}Not cleaned</span>`;
     }
     S.selected.delete(r.number);
-    return `<div class="dlg-row"><div><div>${esc(f ? title(f) : baseName(r.path))}</div>
-      <div class="why">${size(r.removed)} ${verb.toLowerCase()}${why ? `. Left alone: ${esc(why)}.` : ''}</div>
+    return `<div class="dlg-row">${sticker(f && f.category)}<div><div class="name">${esc(f ? title(f) : baseName(r.path))}</div>
+      <div class="why">${size(r.removed)} ${verb.toLowerCase()}${why ? `. ${r.status === 'done' ? 'Skipped' : 'Left alone'}: ${esc(why)}.` : ''}</div>
       ${(r.status !== 'done' ? r.examples : []).map((x) => `<div class="why mono">${esc(x)}</div>`).join('')}</div>${badge}</div>`;
   }).join('');
-  const skipped = out.skipped.map((s) => `<div class="dlg-row"><div><div class="mono">${esc(s.path)}</div>
+  const skipped = out.skipped.map((s) => `<div class="dlg-row">${sticker('large_folder')}<div><div class="mono">${esc(s.path)}</div>
     <div class="why">${esc(s.reason)}</div></div><span class="badge">Left alone</span></div>`).join('');
   const freed = out.free_space.map((d) => `${esc(d.drive)} now has ${size(d.after)} free (was ${size(d.before)})`).join('. ');
 
@@ -469,8 +642,13 @@ function showDone(out) {
     ${rows ? `<div class="dlg-group"><h3>Results</h3>${rows}</div>` : ''}
     ${skipped ? `<div class="dlg-group"><h3>Left alone after checking again</h3>${skipped}</div>` : ''}`;
   saveResults();
+  S.happy = out.removed > 0;
   renderResults();
+  const scene = $('done-scene');
+  scene.classList.toggle('plain', !S.happy);
+  scene.innerHTML = raccoon(S.happy ? 'happy' : 'idle');
   $('dlg-done').showModal();
+  if (S.happy) confetti(scene);
   $('done-close').focus();
 }
 
@@ -487,6 +665,44 @@ function loadResults() {
   for (const n of S.results.keys()) S.selected.delete(n);
 }
 
+// ---------- updates ----------
+
+async function checkUpdate() {
+  if (S.busy) return;
+  hideBanner();
+  setBusy('update', 'Looking for a new version');
+  let u;
+  try {
+    u = await invoke('check_update');
+  } catch (e) {
+    showBanner('warn', esc(e));
+    return;
+  } finally {
+    setBusy('');
+  }
+  if (!u) {
+    showBanner('ok', 'You have the newest version.');
+    return;
+  }
+  $('update-title').textContent = `Version ${u.version} is available`;
+  $('update-sub').textContent = `You have ${u.current}. PC Clean closes, updates and opens again. Your log and last scan are kept.`;
+  $('update-notes').textContent = u.notes;
+  $('dlg-update').showModal();
+  $('update-go').focus();
+}
+
+async function installUpdate() {
+  $('dlg-update').close();
+  setBusy('update', 'Downloading the update');
+  try {
+    await invoke('install_update'); // On success the installer closes this window.
+  } catch (e) {
+    showBanner('error', esc(e));
+  } finally {
+    setBusy('');
+  }
+}
+
 // ---------- events ----------
 
 document.addEventListener('click', (e) => {
@@ -499,11 +715,16 @@ document.addEventListener('click', (e) => {
     invoke('show_in_explorer', { path: t.dataset.open }).catch((err) => showBanner('error', esc(err)));
   } else if (t.dataset.all || t.dataset.none) {
     const risk = t.dataset.all || t.dataset.none;
+    let flown = 0;
     for (const f of S.report.findings) {
-      if (f.risk !== risk || !f.number || S.results.has(f.number)) continue;
-      if (t.dataset.all) S.selected.add(f.number); else S.selected.delete(f.number);
+      if (S.busy || f.risk !== risk || !f.number || S.results.has(f.number)) continue;
+      const on = !!t.dataset.all;
+      if (S.selected.has(f.number) === on) continue;
+      if (on) S.selected.add(f.number); else S.selected.delete(f.number);
+      $(`it-${f.number}`).checked = on;
+      if (flown < 6) fly(f.number, on, flown++ * 70);
     }
-    renderResults();
+    updateBar();
   }
 });
 
@@ -513,6 +734,7 @@ document.addEventListener('change', (e) => {
     const n = Number(t.dataset.num);
     if (t.checked) S.selected.add(n); else S.selected.delete(n);
     updateBar();
+    fly(n, t.checked);
   }
 });
 
@@ -527,13 +749,30 @@ $('dlg-confirm').addEventListener('close', () => {
   if ($('dlg-confirm').returnValue !== 'go') invoke('cancel_clean').catch(() => {});
   $('dlg-confirm').returnValue = '';
 });
+$('btn-update').onclick = checkUpdate;
+$('update-go').onclick = installUpdate;
 $('done-log').onclick = () => { $('dlg-done').close(); setView('log'); };
 
-listen('progress', (e) => { $('progress-detail').textContent = e.payload; });
+// The raccoon calms down once the results are closed.
+$('dlg-done').addEventListener('close', () => {
+  setTimeout(() => { S.happy = false; updateHero(); }, 2500);
+});
+$('content').addEventListener('scroll', () => { if (S.busy) placeProgress(); }, { passive: true });
+
+listen('progress', (e) => {
+  $('progress-detail').textContent = e.payload;
+  const sub = $('hero-sub');
+  if (sub && S.busy && S.busy !== 'update') { sub.textContent = e.payload; sub.classList.add('path'); }
+});
 
 // ---------- start ----------
 
+for (const el of document.querySelectorAll('[data-art]')) {
+  el.insertAdjacentHTML('afterbegin', el.dataset.art === 'bag' ? BAG : sticker(el.dataset.art));
+}
+
 (async () => {
+  window.__TAURI__.app.getVersion().then((v) => { $('app-version').textContent = `PC Clean ${v}`; }).catch(() => {});
   try {
     S.report = await invoke('last_scan');
     if (S.report) { defaultSelection(); loadResults(); }

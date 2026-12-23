@@ -6,6 +6,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::time::SystemTime;
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -22,6 +24,17 @@ impl DirStats {
         let newest = self.newest?;
         let age = SystemTime::now().duration_since(newest).unwrap_or_default();
         Some(age.as_secs() / 86_400)
+    }
+}
+
+impl DirStats {
+    /// Adds what was found in another folder.
+    pub fn add(&mut self, other: &DirStats) {
+        self.bytes += other.bytes;
+        self.files += other.files;
+        self.unreadable += other.unreadable;
+        self.skipped_links += other.skipped_links;
+        self.newest = self.newest.max(other.newest);
     }
 }
 
@@ -89,6 +102,81 @@ pub fn dir_stats(root: &Path) -> DirStats {
         }
     }
     s
+}
+
+/// Size of each folder in `roots`, and of each of its immediate subfolders. Gives the same
+/// totals as `dir_stats`, but reads each folder once and measures several at a time.
+/// `progress` gets each folder as its measuring finishes.
+pub fn dir_stats_many(
+    roots: &[PathBuf],
+    progress: &mut dyn FnMut(&Path),
+) -> Vec<(DirStats, Vec<(PathBuf, DirStats)>)> {
+    // Split two levels down, so one huge folder (such as AppData\Local) is shared out too.
+    // A job is a folder to measure, with the root and the subfolder it counts towards.
+    let mut out: Vec<(DirStats, Vec<(PathBuf, DirStats)>)> = Vec::new();
+    let mut jobs: Vec<(usize, usize, PathBuf)> = Vec::new();
+    for (r, root) in roots.iter().enumerate() {
+        let (mut total, subs) = shallow_stats(root);
+        let mut inside = Vec::new();
+        for (s, sub) in subs.into_iter().enumerate() {
+            let (stats, deeper) = shallow_stats(&sub);
+            total.add(&stats);
+            jobs.extend(deeper.into_iter().map(|d| (r, s, d)));
+            inside.push((sub, stats));
+        }
+        out.push((total, inside));
+    }
+
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(8);
+    let next = AtomicUsize::new(0);
+    let (send, receive) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let (send, next, jobs) = (send.clone(), &next, &jobs);
+            scope.spawn(move || {
+                while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let _ = send.send((job, dir_stats(&job.2)));
+                }
+            });
+        }
+        drop(send); // So the loop below ends when the last thread does.
+        for ((r, s, dir), stats) in receive {
+            out[*r].0.add(&stats);
+            out[*r].1[*s].1.add(&stats);
+            progress(dir);
+        }
+    });
+    out
+}
+
+/// Stats for only the files directly in `dir`, and its subfolders still to be measured.
+fn shallow_stats(dir: &Path) -> (DirStats, Vec<PathBuf>) {
+    let mut s = DirStats::default();
+    let mut subs = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        s.unreadable += 1;
+        return (s, subs);
+    };
+    for entry in entries {
+        let Ok((entry, ft)) = entry.and_then(|e| e.file_type().map(|ft| (e, ft))) else {
+            s.unreadable += 1;
+            continue;
+        };
+        if ft.is_symlink() {
+            s.skipped_links += 1;
+        } else if ft.is_dir() {
+            subs.push(entry.path());
+        } else if let Ok(m) = entry.metadata() {
+            s.bytes += m.len();
+            s.files += 1;
+            note_time(&mut s, &m);
+        } else {
+            s.unreadable += 1;
+        }
+    }
+    (s, subs)
 }
 
 /// Immediate subfolders of `dir`, skipping links. Empty if unreadable.

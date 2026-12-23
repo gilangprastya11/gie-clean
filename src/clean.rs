@@ -10,10 +10,10 @@ use crate::report::human_size;
 use crate::scan::{is_inside, is_protected, norm};
 use crate::win::{self, RecycleResult};
 use crate::{steam, walk};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
-use std::io;
+use std::io::{self, Read};
 use std::os::windows::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -115,6 +115,9 @@ pub struct PlanItem {
     pub bytes: u64,
     /// Things inside a kept folder that changed after the scan, so are left alone.
     pub changed_inside: usize,
+    /// What inside a kept folder can't go right now (in use, or access denied). Not in
+    /// `targets` or `bytes`, so the size shown before confirming is what will really go.
+    pub blocked: Problems,
 }
 
 #[derive(Debug, Clone)]
@@ -259,6 +262,7 @@ pub fn prepare(saved: &ScanReport, picks: &[usize], fresh: &ScanReport, env: &En
             targets: Vec::new(),
             bytes: 0,
             changed_inside: 0,
+            blocked: Problems::default(),
         };
         if emptying {
             let Ok(rd) = fs::read_dir(path) else {
@@ -271,16 +275,21 @@ pub fn prepare(saved: &ScanReport, picks: &[usize], fresh: &ScanReport, env: &En
             for child in children {
                 if touched_since(&child, since) {
                     item.changed_inside += 1;
-                } else if refuse_reason(&child, env, &keys, false).is_none() {
+                } else if refuse_reason(&child, env, &keys, false).is_none()
+                    && blockers(&child, &mut item.blocked) == 0
+                {
                     item.bytes += walk::dir_stats(&child).bytes;
                     item.targets.push(child);
                 }
             }
+            item.blocked.name_programs();
             if item.targets.is_empty() {
-                let reason = if item.changed_inside > 0 {
-                    "Everything inside changed after the scan, so it is left alone."
+                let reason = if item.blocked.count() > 0 {
+                    format!("Nothing inside can go now: {}.", item.blocked.summary())
+                } else if item.changed_inside > 0 {
+                    "Everything inside changed after the scan, so it is left alone.".to_string()
                 } else {
-                    "Nothing left inside to delete."
+                    "Nothing left inside to delete.".to_string()
                 };
                 plan.skipped.push(skip(n, path, reason));
                 continue;
@@ -343,6 +352,9 @@ pub fn plan_text(plan: &Plan, mode: Mode) -> String {
                         item.changed_inside
                     );
                 }
+                if item.blocked.count() > 0 {
+                    let _ = write!(line, " Will be skipped: {}.", item.blocked.summary());
+                }
                 let _ = writeln!(out, "  {:>14}  {line}", "");
             }
             for note in &f.notes {
@@ -370,12 +382,19 @@ pub fn plan_text(plan: &Plan, mode: Mode) -> String {
 // Deleting
 // ---------------------------------------------------------------------------
 
+/// Each lookup is slow, and this many files is plenty to name the programs.
+const MAX_PROGRAM_LOOKUPS: usize = 100;
+
 /// Files that could not be removed, by reason.
 #[derive(Debug, Clone, Default)]
 pub struct Problems {
     pub in_use: u64,
     pub denied: u64,
     pub other: u64,
+    /// Names of the programs using the files, where Windows can tell.
+    pub programs: BTreeSet<String>,
+    /// Files in use whose programs were not looked up yet.
+    unnamed: Vec<PathBuf>,
     pub examples: Vec<String>,
 }
 
@@ -389,6 +408,9 @@ impl Problems {
             // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
             Some(32) | Some(33) => {
                 self.in_use += 1;
+                if self.unnamed.len() < MAX_PROGRAM_LOOKUPS && path.is_file() {
+                    self.unnamed.push(path.to_path_buf());
+                }
                 "in use by a program".to_string()
             }
             // ERROR_ACCESS_DENIED
@@ -402,6 +424,12 @@ impl Problems {
             }
         };
         self.push_example(format!("{}: {what}", path.display()));
+    }
+
+    /// Finds out which programs use the files. Slow, so call it once, after adding them all.
+    fn name_programs(&mut self) {
+        let files = std::mem::take(&mut self.unnamed);
+        self.programs.extend(win::programs_using(&files));
     }
 
     fn add_other(&mut self, text: String) {
@@ -418,7 +446,12 @@ impl Problems {
     pub fn summary(&self) -> String {
         let mut parts = Vec::new();
         if self.in_use > 0 {
-            parts.push(format!("{} in use", self.in_use));
+            let mut part = format!("{} in use", self.in_use);
+            if !self.programs.is_empty() {
+                let names: Vec<&str> = self.programs.iter().map(String::as_str).collect();
+                let _ = write!(part, " by {}", names.join(", "));
+            }
+            parts.push(part);
         }
         if self.denied > 0 {
             parts.push(format!("{} need administrator access", self.denied));
@@ -431,10 +464,12 @@ impl Problems {
 }
 
 const DELETE: u32 = 0x0001_0000;
+const FILE_WRITE_DATA: u32 = 0x0002;
 const FILE_READ_ATTRIBUTES: u32 = 0x0080;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
+const ERROR_SHARING_VIOLATION: i32 = 32;
 
 /// Opens `path` for deleting, sharing it with no one. Fails if any program has it open
 /// (in use) or if we may not delete it (access denied). Never follows links.
@@ -445,6 +480,29 @@ fn open_exclusive(path: &Path) -> io::Result<()> {
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .map(drop)
+}
+
+/// Fails if `path` is a program or DLL that is running or loaded. Windows closes the file
+/// after loading it, so `open_exclusive` works, but deleting it would still be refused.
+/// Opening for writing does show it; nothing is written.
+fn check_not_loaded(path: &Path) -> io::Result<()> {
+    let mut magic = [0u8; 2];
+    let is_program = fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok()
+        && &magic == b"MZ";
+    if !is_program {
+        return Ok(());
+    }
+    match OpenOptions::new()
+        .access_mode(FILE_WRITE_DATA)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+    {
+        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Err(e),
+        // Not being allowed to write (such as a read-only file) says nothing about deleting.
+        _ => Ok(()),
+    }
 }
 
 /// Counts what under `root` is in use or may not be deleted. Nothing is changed.
@@ -466,6 +524,10 @@ pub fn blockers(root: &Path, problems: &mut Problems) -> u64 {
                 // Collect first, so our own folder handle is closed before checking inside.
                 Ok(rd) => stack.extend(rd.flatten().map(|e| e.path()).collect::<Vec<_>>()),
                 Err(e) => problems.add(&path, &e),
+            }
+        } else if m.is_file() {
+            if let Err(e) = check_not_loaded(&path) {
+                problems.add(&path, &e);
             }
         }
     }
@@ -537,6 +599,10 @@ pub struct ItemResult {
     pub removed: u64,
     /// Targets still on disk afterwards.
     pub left: usize,
+    /// Targets left whole because something in them can't go.
+    pub blocked: usize,
+    /// Only what is inside was to go (Temp, crash dump folders).
+    pub keep_folder: bool,
     pub problems: Problems,
     pub declined: bool,
 }
@@ -544,6 +610,21 @@ pub struct ItemResult {
 impl ItemResult {
     pub fn complete(&self) -> bool {
         self.left == 0 && self.problems.count() == 0 && !self.declined
+    }
+
+    /// A kept folder such as Temp where everything went except what programs are using now.
+    /// That is as clean as it can be, so it counts as done.
+    pub fn only_in_use_left(&self) -> bool {
+        self.keep_folder
+            && self.removed > 0
+            && self.problems.in_use > 0
+            && self.problems.count() == self.problems.in_use
+            && self.left == self.blocked
+            && !self.declined
+    }
+
+    pub fn done(&self) -> bool {
+        self.complete() || self.only_in_use_left()
     }
 }
 
@@ -562,7 +643,7 @@ impl Outcome {
     }
 
     pub fn all_done(&self) -> bool {
-        self.skipped.is_empty() && self.results.iter().all(ItemResult::complete)
+        self.skipped.is_empty() && self.results.iter().all(ItemResult::done)
     }
 }
 
@@ -587,7 +668,9 @@ fn delete_item(item: &PlanItem, env: &Env, keys: &[PathBuf], mode: Mode) -> Item
         before: 0,
         removed: 0,
         left: 0,
-        problems: Problems::default(),
+        blocked: 0,
+        keep_folder: f.keep_folder,
+        problems: item.blocked.clone(),
         declined: false,
     };
 
@@ -603,6 +686,7 @@ fn delete_item(item: &PlanItem, env: &Env, keys: &[PathBuf], mode: Mode) -> Item
             continue;
         }
         if blockers(t, &mut res.problems) > 0 {
+            res.blocked += 1;
             continue; // Skip the whole target rather than leave it half deleted.
         }
         res.before += size_of(t);
@@ -634,6 +718,7 @@ fn delete_item(item: &PlanItem, env: &Env, keys: &[PathBuf], mode: Mode) -> Item
         }
     }
 
+    res.problems.name_programs();
     let remaining: u64 = ready.iter().map(|t| size_of(t)).sum();
     res.removed = res.before.saturating_sub(remaining);
     res.left = item.targets.iter().filter(|t| exists(t)).count();
@@ -679,7 +764,7 @@ pub fn execute(
     for item in &plan.items {
         progress(&format!("Deleting {}", item.finding.path.display()));
         let r = delete_item(item, env, &keys, mode);
-        let status = if r.complete() {
+        let status = if r.done() {
             action.to_string()
         } else if r.removed > 0 {
             format!("partly {action}")
@@ -742,8 +827,8 @@ pub fn outcome_text(o: &Outcome, log_path: &Path) -> String {
         Mode::Permanent => ("Deleted permanently", "Freed"),
     };
 
-    let done: Vec<&ItemResult> = o.results.iter().filter(|r| r.complete()).collect();
-    let partial: Vec<&ItemResult> = o.results.iter().filter(|r| !r.complete()).collect();
+    let done: Vec<&ItemResult> = o.results.iter().filter(|r| r.done()).collect();
+    let partial: Vec<&ItemResult> = o.results.iter().filter(|r| !r.done()).collect();
 
     if !done.is_empty() {
         let _ = writeln!(out, "\n{done_word}:");
@@ -755,6 +840,9 @@ pub fn outcome_text(o: &Outcome, log_path: &Path) -> String {
                 human_size(r.removed),
                 r.path.display()
             );
+            if r.problems.count() > 0 {
+                let _ = writeln!(out, "       Skipped: {}.", r.problems.summary());
+            }
         }
     }
     if !partial.is_empty() {

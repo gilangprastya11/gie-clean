@@ -169,3 +169,25 @@ fn quick_scan_skips_large_folders() {
     assert!(r.large_folders.is_empty());
     assert!(!r.findings.is_empty());
 }
+
+#[test]
+fn measuring_many_folders_gives_the_same_sizes_as_one_by_one() {
+    use gie_clean::walk;
+    let pc = fake_pc(); // Has junctions, nested folders and empty ones.
+    let mut roots = walk::subdirs(&pc.root);
+    roots.extend(walk::subdirs(&pc.root.join("C")));
+    roots.push(pc.root.join("missing"));
+    let key = |s: walk::DirStats| (s.bytes, s.files, s.unreadable, s.skipped_links, s.newest);
+    let mut seen = 0;
+    let many = walk::dir_stats_many(&roots, &mut |_| seen += 1);
+    assert!(seen > 0);
+    assert_eq!(many.len(), roots.len());
+    for (root, (total, inside)) in roots.iter().zip(many) {
+        assert_eq!(key(total), key(walk::dir_stats(root)), "{}", root.display());
+        let subs: Vec<_> = inside.iter().map(|(p, _)| p.clone()).collect();
+        assert_eq!(subs.len(), walk::subdirs(root).len());
+        for (sub, stats) in inside {
+            assert_eq!(key(stats), key(walk::dir_stats(&sub)), "{}", sub.display());
+        }
+    }
+}

@@ -2,6 +2,8 @@ name: Release
 
 # Push a tag like v0.3.0 to build the installer and the command-line program
 # and attach them to a GitHub release (created as a draft so it can be checked first).
+# Installed copies are offered the update once the draft is published as the latest release.
+# Needs the secret TAURI_SIGNING_PRIVATE_KEY: the private key that signs updates.
 on:
   push:
     tags: ["v*"]
@@ -21,7 +23,10 @@ jobs:
           node-version: 22
       - name: Build installer
         working-directory: app
-        run: npx --yes @tauri-apps/cli@2.13.1 build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npx --yes @tauri-apps/cli@2.13.1 build --config tauri.release.conf.json
       - name: Build command-line program
         run: cargo build --release -p gie-clean
       - name: Create draft release
@@ -29,6 +34,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # GitHub changes spaces in file names, so name the installer without any.
+          setup="PC-Clean_${GITHUB_REF_NAME#v}_x64-setup.exe"
+          cp target/release/bundle/nsis/*-setup.exe "$setup"
+          cp target/release/bundle/nsis/*-setup.exe.sig "$setup.sig"
+          node tools/make-latest.mjs "$GITHUB_REF_NAME" "$setup" "$GITHUB_REPOSITORY" latest.json
+          notes="$(node -p "require('./latest.json').notes")
+
+          The installer is not code-signed: Windows SmartScreen will ask you to confirm (More info, then Run anyway)."
           gh release create "$GITHUB_REF_NAME" --draft --title "PC Clean ${GITHUB_REF_NAME#v}" \
-            --notes "See CHANGELOG.md. The installer is not code-signed: Windows SmartScreen will ask you to confirm (More info, then Run anyway)." \
-            target/release/bundle/nsis/*-setup.exe target/release/pc-clean.exe
+            --notes "$notes" \
+            "$setup" latest.json target/release/pc-clean.exe

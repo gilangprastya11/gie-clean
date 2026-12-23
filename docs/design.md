@@ -55,7 +55,9 @@ The space was in forgotten files, so PC Clean looks there first.
 - If access is denied, report it. Do not force it or change permissions.
 - Use the Recycle Bin where possible, and say clearly when a deletion is permanent.
 - Keep a local log of every deletion.
-- Work offline. File names and scan results never leave the PC.
+- File names and scan results never leave the PC. The only network use is "Check for updates",
+  only when pressed: it reads `latest.json` from the newest GitHub release and installs only files
+  signed with the project's key.
 
 ## How deleting works
 
@@ -72,7 +74,9 @@ The space was in forgotten files, so PC Clean looks there first.
 5. Items go to the Recycle Bin unless permanent deletion is chosen. If something is too big for
    the Recycle Bin, Windows asks before deleting it permanently; it never happens silently.
 6. Temp and crash dump folders are emptied, not removed. Anything inside them that
-   changed after the scan is left alone.
+   changed after the scan is left alone. Files in use are left out of the size shown before
+   confirming, and the programs using them are named. If only those remain, the folder counts
+   as cleaned.
 7. Links inside a deleted folder are removed as links; what they point to is never touched.
 8. Freed space is measured afterwards, not assumed. Every action goes into
    `%LOCALAPPDATA%\PC Clean\data\deletions.log`.

@@ -9,6 +9,7 @@ use gie_clean::env::InstalledApp;
 use gie_clean::model::{Category, Finding, Risk, ScanReport};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -319,6 +320,73 @@ fn files_in_use_are_left_alone() {
     assert!(log.contains("in use"));
     let text = clean::outcome_text(&o, Path::new("log.txt"));
     assert!(text.contains("Close the program using them"));
+}
+
+#[test]
+fn files_in_use_in_a_kept_folder_are_known_before_confirming() {
+    let pc = ready_pc();
+    let temp = pc.env.temp.clone();
+    fs::write(temp.join("busy.tmp"), vec![b'b'; 50]).unwrap();
+    settle();
+    let _busy = lock(&temp.join("busy.tmp"));
+    let (_, plan) = plan_for(&pc, &["Temp"]);
+    // The size promised leaves out what can't go, and says who is using it.
+    assert_eq!(plan.bytes(), 300);
+    assert_eq!(plan.items[0].blocked.in_use, 1);
+    let me = std::env::current_exe().unwrap();
+    let me = me.file_stem().unwrap().to_string_lossy();
+    let users = &plan.items[0].blocked.programs;
+    assert!(
+        users.iter().any(|p| p.contains(&*me)),
+        "{users:?} should name {me}"
+    );
+
+    let (o, log) = execute(&pc, &plan, Mode::Permanent);
+    let r = &o.results[0];
+    assert_eq!((r.removed, r.problems.in_use), (300, 1));
+    assert!(r.only_in_use_left(), "{r:#?}");
+    assert!(!log.contains("partly"), "{log}");
+    assert!(log.contains("1 in use by"), "{log}");
+    assert!(temp.join("busy.tmp").exists());
+
+    // With only the busy file left, there is nothing to confirm.
+    // (By path: Windows\Temp is now the bigger "Temp" of the two.)
+    settle();
+    let saved = run(&pc);
+    let left = saved.findings.iter().find(|f| f.path == temp).unwrap();
+    let plan = clean::prepare(&saved, &[left.number.unwrap()], &run(&pc), &pc.env);
+    assert!(plan.items.is_empty());
+    assert!(plan.skipped[0].reason.contains("in use by"));
+}
+
+/// Windows lets a loaded DLL be opened exclusively, but refuses to delete it.
+#[test]
+fn loaded_modules_count_as_in_use() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void;
+        fn FreeLibrary(module: *mut std::ffi::c_void) -> i32;
+    }
+    let pc = ready_pc();
+    let dll = old_game(&pc).join("plugin.node");
+    let system = std::env::var("SystemRoot").unwrap();
+    fs::copy(Path::new(&system).join(r"System32\version.dll"), &dll).unwrap();
+    settle();
+    let (_, plan) = plan_for(&pc, &["Old Game"]);
+    let name: Vec<u16> = dll.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: `name` is NUL-terminated; the module is freed below.
+    let module = unsafe { LoadLibraryW(name.as_ptr()) };
+    assert!(!module.is_null());
+    let (o, _) = execute(&pc, &plan, Mode::Permanent);
+    unsafe { FreeLibrary(module) };
+
+    let r = &o.results[0];
+    assert_eq!((r.removed, r.problems.in_use), (0, 1), "{r:#?}");
+    assert!(
+        !r.only_in_use_left(),
+        "a whole item left behind is not done"
+    );
+    assert!(old_game(&pc).join("data.pak").exists(), "left whole");
 }
 
 #[test]

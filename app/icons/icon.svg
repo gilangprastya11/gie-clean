@@ -1,35 +1,23 @@
-<!-- PC Clean app icon. Trash and broom shapes from Lucide (ISC licence), arranged and coloured for PC Clean. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="tile" x1="0" y1="8" x2="0" y2="248" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#127C96"/>
-      <stop offset="1" stop-color="#0B5A6E"/>
-    </linearGradient>
-    <!-- The same gradient in the broom's own (moved and scaled) coordinates, for its cut-out outline. -->
-    <linearGradient id="tile-broom" x1="0" y1="-16.8" x2="0" y2="31.2" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#127C96"/>
-      <stop offset="1" stop-color="#0B5A6E"/>
-    </linearGradient>
-  </defs>
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#tile)"/>
-  <rect x="8.5" y="8.5" width="239" height="239" rx="55.5" fill="none" stroke="#FFFFFF" stroke-opacity=".10"/>
-  <g transform="translate(28 58) scale(5.6)" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M10 11v6"/><path d="M14 11v6"/>
-    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
-    <path d="M3 6h18"/>
-    <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-  </g>
-  <g transform="translate(116 92) scale(5)" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <g stroke="url(#tile-broom)" stroke-width="5">
-      <path d="M13.5 10.5 22 2"/>
-      <path d="M14.734 13.841a2 2 0 0 0-.314-2.42L12.58 9.58a2 2 0 0 0-2.421-.314l-7.657 4.461A1 1 0 0 0 2.3 15.3l6.403 6.403a1 1 0 0 0 1.571-.204z"/>
-    </g>
-    <path d="M14.734 13.841a2 2 0 0 0-.314-2.42L12.58 9.58a2 2 0 0 0-2.421-.314l-7.657 4.461A1 1 0 0 0 2.3 15.3l6.403 6.403a1 1 0 0 0 1.571-.204z" fill="url(#tile-broom)"/>
-    <g stroke="#FCD38A" stroke-width="2">
-      <path d="M13.5 10.5 22 2"/>
-      <path d="M14.734 13.841a2 2 0 0 0-.314-2.42L12.58 9.58a2 2 0 0 0-2.421-.314l-7.657 4.461A1 1 0 0 0 2.3 15.3l6.403 6.403a1 1 0 0 0 1.571-.204z"/>
-      <path d="m5 18 2-2"/>
-      <path d="m7.699 10.7 5.602 5.601"/>
-    </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="#16181D" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="6" y="6" width="244" height="244" rx="58" fill="#FFCB3D" stroke="none"/>
+  <g transform="translate(-41 25) scale(1.54)" stroke-width="6">
+    <g>
+        <path d="M62 68C50 46 54 32 62 30c10-2 22 8 28 18z" fill="#9AA7B8"/><path d="M158 68c12-22 8-36 0-38-10-2-22 8-28 18z" fill="#9AA7B8"/>
+        <path d="M67 55c-4-8-4-13-1-14 4 0 8 4 11 8zM153 55c4-8 4-13 1-14-4 0-8 4-11 8z" fill="#F894BF" stroke="none"/>
+        <path d="M110 40c32 0 50 18 54 40l12 12-14 3c-6 18-26 29-52 29s-46-11-52-29l-14-3 12-12c4-22 22-40 54-40z" fill="#9AA7B8"/>
+        <path d="M110 66c-14-10-36-8-45 10 10 0 24-2 34 8h22c10-10 24-8 34-8-9-18-31-20-45-10z" fill="#fff" stroke="none"/>
+        <path d="M99 79c-12-9-32-4-41 14 10 14 34 14 43 0zM121 79c12-9 32-4 41 14-10 14-34 14-43 0z" fill="#4B5466" stroke="none"/>
+        <path d="M110 84c-13 0-23 10-23 21s10 17 23 17 23-6 23-17-10-21-23-21z" fill="#fff" stroke="none"/>
+        <g stroke="none"><circle cx="83" cy="88" r="9" fill="#fff"/><circle cx="137" cy="88" r="9" fill="#fff"/>
+          <g fill="#16181D"><circle cx="84" cy="88" r="5.500"/><circle cx="136" cy="88" r="5.500"/></g>
+          <circle cx="82" cy="85.500" r="2" fill="#fff"/><circle cx="134" cy="85.500" r="2" fill="#fff"/></g>
+        <path d="M102 93c0-4 16-4 16 0s-5 8-8 8-8-4-8-8z" fill="#16181D" stroke="none"/>
+        <path d="M101 107c3 4 7 4 9 0 2 4 6 4 9 0" stroke-width="4"/>
+        <g>
+          <path d="M97 23c0-14 26-14 26 0" stroke-width="7"/>
+          <path d="M66 46c2-16 20-25 44-25s42 9 44 25z" fill="#2CC7B4"/><path d="M84 37c4-5 9-7 16-8" stroke="#fff"/>
+          <rect x="58" y="42" width="104" height="13" rx="6.500" fill="#159C8D"/>
+        </g>
+      </g>
   </g>
 </svg>

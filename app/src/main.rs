@@ -7,6 +7,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod update;
+
 use gie_clean::clean::{self, Mode};
 use gie_clean::model::ScanReport;
 use gie_clean::{env, scan, state};
@@ -30,9 +32,11 @@ struct Pending {
 struct AppState {
     pending: Mutex<Option<Pending>>,
     busy: AtomicBool,
+    /// Found by the last "Check for updates", waiting for the user to accept it.
+    update: Mutex<Option<tauri_plugin_updater::Update>>,
 }
 
-/// Lets only one scan, check or clean run at a time.
+/// Lets only one scan, check, clean or update run at a time.
 struct BusyGuard<'a>(&'a AtomicBool);
 
 impl<'a> BusyGuard<'a> {
@@ -114,6 +118,8 @@ struct PlanItemView {
     bytes: u64,
     keep_folder: bool,
     changed_inside: usize,
+    /// What inside can't go right now, such as "3 in use by Discord". Empty if nothing.
+    blocked: String,
     notes: Vec<String>,
 }
 
@@ -178,6 +184,7 @@ async fn prepare_clean(app: AppHandle, numbers: Vec<usize>) -> Result<PlanView, 
                     bytes: i.bytes,
                     keep_folder: i.finding.keep_folder,
                     changed_inside: i.changed_inside,
+                    blocked: i.blocked.summary(),
                     notes: i.finding.notes.clone(),
                 })
                 .collect(),
@@ -209,9 +216,8 @@ struct ResultView {
     removed: u64,
     /// "done", "partly" or "not"
     status: &'static str,
-    in_use: u64,
-    denied: u64,
-    other: u64,
+    /// Why some files were left, such as "3 in use by Discord". Empty if nothing was.
+    problems: String,
     declined: bool,
     examples: Vec<String>,
 }
@@ -289,16 +295,14 @@ async fn run_clean(app: AppHandle, permanent: bool) -> Result<OutcomeView, Strin
                     path: r.path.clone(),
                     before: r.before,
                     removed: r.removed,
-                    status: if r.complete() {
+                    status: if r.done() {
                         "done"
                     } else if r.removed > 0 {
                         "partly"
                     } else {
                         "not"
                     },
-                    in_use: r.problems.in_use,
-                    denied: r.problems.denied,
-                    other: r.problems.other,
+                    problems: r.problems.summary(),
                     declined: r.declined,
                     examples: r.problems.examples.clone(),
                 })
@@ -364,6 +368,7 @@ fn main() {
     // the old folder is left as it is and a fresh one is used.
     let _ = state::move_old_dir();
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             last_scan,
@@ -372,7 +377,9 @@ fn main() {
             cancel_clean,
             run_clean,
             read_log,
-            show_in_explorer
+            show_in_explorer,
+            update::check_update,
+            update::install_update
         ])
         .run(tauri::generate_context!())
         .expect("could not start the PC Clean window");

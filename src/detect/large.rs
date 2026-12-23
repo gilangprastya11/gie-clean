@@ -43,35 +43,29 @@ pub fn find(
     // The user's own folders (Downloads, Videos, AppData, ...) instead of all of C:\Users.
     candidates.extend(walk::subdirs(&env.user_profile));
 
-    let mut out: Vec<Finding> = candidates
-        .iter()
-        .filter_map(|dir| {
-            progress(&format!("Measuring {}", dir.display()));
-            let stats = walk::dir_stats(dir);
-            (stats.bytes >= min_bytes).then(|| {
-                finding(
-                    Category::LargeFolder,
-                    Risk::Review,
-                    dir,
-                    &stats,
-                    "One of the biggest folders on this PC.",
-                )
-            })
-        })
-        .collect();
-    out.sort_by_key(|f| std::cmp::Reverse(f.bytes));
-    out.truncate(limit);
-
-    // Say what is inside each big folder: its three biggest subfolders.
-    for f in &mut out {
-        progress(&format!("Looking inside {}", f.path.display()));
-        let mut inside: Vec<(u64, String)> = walk::subdirs(&f.path)
+    let measured = walk::dir_stats_many(&candidates, &mut |dir| {
+        progress(&format!("Measured {}", dir.display()));
+    });
+    let mut out: Vec<Finding> = Vec::new();
+    for (dir, (stats, inside)) in candidates.iter().zip(measured) {
+        if stats.bytes < min_bytes {
+            continue;
+        }
+        let mut f = finding(
+            Category::LargeFolder,
+            Risk::Review,
+            dir,
+            &stats,
+            "One of the biggest folders on this PC.",
+        );
+        // Say what is inside: its three biggest subfolders.
+        let mut inside: Vec<(u64, String)> = inside
             .iter()
-            .map(|d| {
+            .filter(|(_, s)| s.bytes > 0)
+            .map(|(d, s)| {
                 let name = d.file_name().map(|n| n.to_string_lossy().into_owned());
-                (walk::dir_stats(d).bytes, name.unwrap_or_default())
+                (s.bytes, name.unwrap_or_default())
             })
-            .filter(|(b, _)| *b > 0)
             .collect();
         inside.sort_by_key(|(b, _)| std::cmp::Reverse(*b));
         if inside.len() > 1 {
@@ -82,6 +76,9 @@ pub fn find(
                 .collect();
             f.notes.push(format!("Biggest inside: {}", top.join(", ")));
         }
+        out.push(f);
     }
+    out.sort_by_key(|f| std::cmp::Reverse(f.bytes));
+    out.truncate(limit);
     out
 }
